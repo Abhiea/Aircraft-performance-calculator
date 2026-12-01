@@ -149,10 +149,13 @@ def equations():
         [r"AR = \frac{b^2}{S},\qquad \bar c = \frac{S}{b},\qquad K = \frac{1}{\pi e\,AR}"],
         r"$AR$ aspect ratio, $b$ span, $S$ wing area, $\bar c$ mean chord, $e$ Oswald efficiency, $K$ induced drag factor.",
         A1)
-    _eq("Three-dimensional lift-curve slope (Helmbold)",
-        [r"a = \frac{\pi AR}{1 + \sqrt{1 + \left(\pi AR / a_0\right)^2}}"],
-        r"$a$ wing (or tail) lift slope per radian, $a_0$ airfoil lift slope per radian.",
-        R12 + " (lift-curve slope, unswept form)")
+    _eq("Three-dimensional lift-curve slope (lifting-line theory)",
+        [r"a = \frac{a_0}{1 + \left(\dfrac{a_0}{\pi AR}\right)(1 + \tau)}"],
+        r"$a$ wing (or tail) lift slope per radian, $a_0$ airfoil lift slope per radian, $\tau$ correction for a "
+        r"non-elliptical lift distribution ($\tau = 0$ for an elliptical distribution). $\tau$ is interpolated from "
+        r"Glauert's Table 11 for rectangular wings at $AR/a_0$, unless entered directly.",
+        "Anderson, *Fundamentals of Aerodynamics*, eq. 5.70 (lifting-line theory); $\\tau$ from Glauert, "
+        "*The Elements of Aerofoil and Airscrew Theory*, 2nd ed. (1947), ch. 11, Fig. 85 and Table 11")
 
     st.markdown("#### Power, climb and ceiling")
     _eq("Level flight",
@@ -282,6 +285,8 @@ def equations():
         "- D. P. Raymer, *Aircraft Design: A Conceptual Approach*, AIAA.\n"
         "- R. C. Nelson, *Flight Stability and Automatic Control*, McGraw-Hill.\n"
         "- T. H. G. Megson, *Aircraft Structures for Engineering Students*, Elsevier.\n"
+        "- J. D. Anderson, *Fundamentals of Aerodynamics*, McGraw-Hill.\n"
+        "- H. Glauert, *The Elements of Aerofoil and Airscrew Theory*, 2nd ed., Cambridge University Press, 1947.\n"
         "- O. Schrenk, NACA Technical Memorandum 948, 1940.\n"
         "- 14 CFR Part 23 (current, and §23.333 to §23.345 before Amendment 23-64); ASTM F3116.\n"
         "- FAA, *Aircraft Weight and Balance Handbook*, FAA-H-8083-1.\n"

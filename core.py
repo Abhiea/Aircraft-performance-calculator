@@ -94,7 +94,9 @@ class Inputs:
     CL_min: float = _inp(-1.0, "C_L,min (negative stall)", "-", "Aerodynamics",
                          "Negative-g stall line on the V-n diagram", step=0.05)
     a0_wing: float = _inp(5.85, "Wing airfoil lift slope a0 (2-D)", "1/rad", "Aerodynamics",
-                          "3-D wing slope is computed from this with Helmbold's equation", step=0.05)
+                          "The 3-D wing slope is calculated from this with lifting-line theory", step=0.05)
+    tau_override: float = _inp(0.0, "Lift-slope factor tau (0 = from Glauert table)", "-", "Aerodynamics",
+                               "Glauert (1947) Table 11, rectangular wings", lo=0.0, step=0.01)
     alpha0L: float = _inp(-2.0, "Wing zero-lift angle alpha_0L", "deg", "Aerodynamics", "NACA 2412 (C172 wing section): about -2 deg", step=0.1)
     Cm_ac: float = _inp(-0.05, "Wing-body Cm_ac", "-", "Aerodynamics", "NACA 2412 ~ -0.05", step=0.005)
     h_ac: float = _inp(0.25, "Wing AC location h_ac", "x/c", "Aerodynamics", step=0.01)
@@ -114,6 +116,8 @@ class Inputs:
     b_h: float = _inp(11.3, "Horizontal tail span", "ft", "Tail & stability", "Estimate", step=0.1)
     l_h: float = _inp(14.0, "Tail arm l_h (wing AC to tail AC)", "ft", "Tail & stability", "Estimate from C172 3-view", step=0.1)
     a0_tail: float = _inp(6.0, "Tail airfoil lift slope a0", "1/rad", "Tail & stability", "NACA 0012 ~ 6.0", step=0.05)
+    tau_tail_override: float = _inp(0.0, "Tail lift-slope factor tau (0 = from Glauert table)", "-", "Tail & stability",
+                                    "Glauert (1947) Table 11, rectangular wings", lo=0.0, step=0.01)
     eta_h: float = _inp(0.9, "Tail dynamic pressure ratio eta_h", "-", "Tail & stability", step=0.05)
     i_t: float = _inp(2.0, "Tail incidence i_t (+ = tail LE down)", "deg", "Tail & stability",
                       "Anderson's convention: alpha_t = alpha_wb - i_t - epsilon", step=0.25)
@@ -249,6 +253,7 @@ PARAM_INFO = {
     "CLmax_clean": (D_, True, "Maximum lift coefficient with flaps up. Sets the clean stall speed."),
     "CL_min": (PH, True, "Most negative lift coefficient. Sets the negative stall line on the V-n diagram."),
     "a0_wing": (P, True, "Lift-curve slope of the wing's airfoil section (2-D). The 3-D wing slope is calculated from it."),
+    "tau_override": (ST, False, "Lifting-line correction for a non-elliptical lift distribution. Leave at 0 to read it from Glauert's table for rectangular wings; enter a value for other planforms."),
     "alpha0L": (P, True, "Angle of attack at which the wing makes no lift."),
     "Cm_ac": (P, True, "Pitching moment coefficient of the wing and fuselage about the aerodynamic centre."),
     "h_ac": (ST, True, "Aerodynamic centre position as a fraction of the mean chord (0.25 for thin wings)."),
@@ -260,6 +265,7 @@ PARAM_INFO = {
     "b_h": (E_, False, "Horizontal tail span. Sets the tail aspect ratio and lift slope."),
     "l_h": (E_, False, "Distance from the wing's aerodynamic centre to the tail's aerodynamic centre."),
     "a0_tail": (P, True, "Lift-curve slope of the tail's airfoil section (2-D)."),
+    "tau_tail_override": (ST, False, "Lifting-line correction for the horizontal tail. Leave at 0 to read it from Glauert's table for rectangular wings."),
     "eta_h": (ST, True, "Dynamic pressure at the tail divided by the free-stream value (losses from the wing wake)."),
     "i_t": (PH, False, "Tail incidence relative to the wing. Positive means the tail leading edge points down."),
     "deps_override": (ST, True, "Rate at which downwash at the tail changes with angle of attack. Leave at 0 to calculate it."),
@@ -364,14 +370,38 @@ def K_ind(i: Inputs) -> float:
     return 1.0 / (math.pi * i.e * AR(i))
 
 
-def helmbold(a0: float, ar: float) -> float:
-    """3-D lift-curve slope (1/rad) of a straight wing from its airfoil slope (Helmbold)."""
-    k = math.pi * ar / a0
-    return math.pi * ar / (1.0 + math.sqrt(1.0 + k * k))
+# Glauert, The Elements of Aerofoil and Airscrew Theory (2nd ed., 1947), Table 11: rectangular wings.
+# tau is the lift-slope correction and delta the induced-drag correction, both against A/a0 (a0 per radian).
+GLAUERT_A_A0 = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75]
+GLAUERT_TAU = [0.05, 0.10, 0.14, 0.17, 0.20, 0.22, 0.24]
+GLAUERT_DELTA = [0.007, 0.019, 0.034, 0.049, 0.063, 0.076, 0.088]
+
+
+def glauert_tau(ar: float, a0: float) -> tuple[float, float, bool]:
+    """(tau, delta, in_range) for a rectangular wing, linearly interpolated from Glauert's Table 11.
+    Outside the table the end values are used and in_range is False."""
+    x = ar / a0
+    tau = float(np.interp(x, GLAUERT_A_A0, GLAUERT_TAU))
+    delta = float(np.interp(x, GLAUERT_A_A0, GLAUERT_DELTA))
+    return tau, delta, GLAUERT_A_A0[0] <= x <= GLAUERT_A_A0[-1]
+
+
+def lifting_line_slope(a0: float, ar: float, tau: float) -> float:
+    """3-D lift-curve slope (1/rad) from lifting-line theory: a = a0 / (1 + (a0/(pi AR))(1 + tau))."""
+    return a0 / (1.0 + a0 / (math.pi * ar) * (1.0 + tau))
+
+
+def wing_tau(i: Inputs) -> float:
+    return i.tau_override if i.tau_override > 0 else glauert_tau(AR(i), i.a0_wing)[0]
+
+
+def tail_tau(i: Inputs) -> float:
+    ar_h = i.b_h ** 2 / i.S_h if i.S_h > 0 else 1.0
+    return i.tau_tail_override if i.tau_tail_override > 0 else glauert_tau(ar_h, i.a0_tail)[0]
 
 
 def a_wing(i: Inputs) -> float:
-    return helmbold(i.a0_wing, AR(i))
+    return lifting_line_slope(i.a0_wing, AR(i), wing_tau(i))
 
 
 def ground_effect_phi(i: Inputs) -> float:
@@ -704,7 +734,7 @@ def stability(i: Inputs, cg_fwd_pct: float, cg_aft_pct: float) -> tuple[dict, pd
     c, S = chord(i), i.S
     aw = a_wing(i)
     AR_h = i.b_h ** 2 / i.S_h if i.S_h > 0 else 1.0
-    at = helmbold(i.a0_tail, AR_h)
+    at = lifting_line_slope(i.a0_tail, AR_h, tail_tau(i))
     deps = i.deps_override if i.deps_override > 0 else 2 * aw / (math.pi * AR(i))
     VH = i.S_h * i.l_h / (S * c)
     VV = i.S_v * i.l_v / (S * i.b)
@@ -736,7 +766,11 @@ def stability(i: Inputs, cg_fwd_pct: float, cg_aft_pct: float) -> tuple[dict, pd
     a_cr = alpha_for_CL(float(CL_cruise))
     cm_alpha = lambda h: aw * (h - i.h_ac) + Cma_f - i.eta_h * VH * at * (1 - deps)
     Cm0 = float(Cm(i.alpha0L, h_a))                               # at zero lift
-    s = {"Wing 3-D lift slope a_w (1/rad)": aw, "Tail AR": AR_h, "Tail 3-D lift slope a_t (1/rad)": at,
+    tw, dw, okw = glauert_tau(AR(i), i.a0_wing)
+    tt, dt, okt = glauert_tau(AR_h, i.a0_tail)
+    s = {"Wing AR/a0": AR(i) / i.a0_wing, "Wing tau": wing_tau(i),
+         "Wing 3-D lift slope a_w (1/rad)": aw, "Tail AR": AR_h, "Tail AR/a0": AR_h / i.a0_tail, "Tail tau": tail_tau(i),
+         "Tail 3-D lift slope a_t (1/rad)": at,
          "d(eps)/d(alpha)": deps, "Horizontal tail volume V_H": VH, "V_H target": i.VH_target,
          "S_h for target V_H (ft^2)": i.VH_target * S * c / i.l_h,
          "Vertical tail volume V_V": VV, "V_V target": i.VV_target,
@@ -1018,6 +1052,9 @@ def run(i: Inputs | None = None) -> Results:
         warn.append("The propeller efficiency curve is a generic placeholder. Enter data for your propeller.")
     if i.strut and not (0 < i.y_strut < i.b / 2):
         warn.append("Strut location must be between root and tip.")
+    for nm, ar, a0, ov in [("wing", AR(i), i.a0_wing, i.tau_override), ("tail", i.b_h ** 2 / i.S_h, i.a0_tail, i.tau_tail_override)]:
+        if ov <= 0 and not glauert_tau(ar, a0)[2]:
+            warn.append(f"The {nm} AR/a0 = {ar / a0:.2f} is outside Glauert's table (0.25 to 1.75); tau uses the nearest table value.")
     if W_fuel <= 0:
         warn.append("No 'fuel' rows in the weight table: range/endurance can't be computed.")
     if wsum["Empty weight (lbf)"] >= i.W:

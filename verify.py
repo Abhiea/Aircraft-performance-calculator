@@ -58,8 +58,26 @@ def checks(inputs: core.Inputs | None = None, tol: float = 0.005) -> pd.DataFram
     # geometry and aerodynamics
     add("Geometry", "Aspect ratio AR = b^2/S", AR, r.summary["Aspect ratio AR"])
     add("Geometry", "Induced drag factor K = 1/(pi e AR)", K, r.summary["K = 1/(pi e AR)"])
-    a_w = math.pi * AR / (1 + math.sqrt(1 + (math.pi * AR / i.a0_wing) ** 2))
-    add("Aerodynamics", "Wing lift slope (Helmbold)", a_w, r.stab["Wing 3-D lift slope a_w (1/rad)"])
+    # Glauert Table 11 (rectangular wings): tau against A/a0, interpolated by hand here
+    tab_x = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75]
+    tab_t = [0.05, 0.10, 0.14, 0.17, 0.20, 0.22, 0.24]
+
+    def tau_of(x):
+        if x <= tab_x[0]:
+            return tab_t[0]
+        for k in range(len(tab_x) - 1):
+            if x <= tab_x[k + 1]:
+                return tab_t[k] + (tab_t[k + 1] - tab_t[k]) * (x - tab_x[k]) / (tab_x[k + 1] - tab_x[k])
+        return tab_t[-1]
+
+    tau_w = i.tau_override if i.tau_override > 0 else tau_of(AR / i.a0_wing)
+    a_w = i.a0_wing / (1 + i.a0_wing / (math.pi * AR) * (1 + tau_w))
+    add("Aerodynamics", "Wing lift slope (lifting line with tau)", a_w, r.stab["Wing 3-D lift slope a_w (1/rad)"])
+    # reference: worked example (PA-28-180, a0 = 0.1033/deg, b = 32 ft, S = 170 ft^2, tau = 0.17) gives 4.3331 per rad
+    a0x, ARx = 0.1033 * 180 / math.pi, 32 ** 2 / 170
+    add("Aerodynamics", "Lifting-line example (PA-28-180) vs published 4.3331", 4.3331,
+        core.lifting_line_slope(a0x, ARx, 0.17), 0.001)
+    add("Aerodynamics", "Glauert tau at A/a0 = 1.0 vs table (0.17)", 0.17, core.glauert_tau(1.0, 1.0)[0])
     add("Aerodynamics", "(L/D)max = 1/sqrt(4 C_D0 K)", 1 / math.sqrt(4 * i.CD0 * K), r.summary["(L/D)max"])
     Vs = math.sqrt(2 * W / (rho * S * i.CLmax_clean))
     add("Aerodynamics", "Stall speed V_s = sqrt(2W/(rho S C_Lmax))", Vs / kt, r.summary["V_stall clean (kt)"])
@@ -141,7 +159,8 @@ def checks(inputs: core.Inputs | None = None, tol: float = 0.005) -> pd.DataFram
 
     # stability
     ARh = i.b_h ** 2 / i.S_h
-    a_t = math.pi * ARh / (1 + math.sqrt(1 + (math.pi * ARh / i.a0_tail) ** 2))
+    tau_t = i.tau_tail_override if i.tau_tail_override > 0 else tau_of(ARh / i.a0_tail)
+    a_t = i.a0_tail / (1 + i.a0_tail / (math.pi * ARh) * (1 + tau_t))
     deps = i.deps_override if i.deps_override > 0 else 2 * a_w / (math.pi * AR)
     VH = i.S_h * i.l_h / (S * c)
     Cmf = i.Kf * i.w_fus ** 2 * i.L_fus / (c * S) * 180 / math.pi
